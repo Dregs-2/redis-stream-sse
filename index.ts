@@ -35,6 +35,9 @@ const app = new Hono();
 const SSERequestScheme = z.object({
     times: z.coerce.number().int().min(1).optional(),
     sleep: z.coerce.number().int().min(1000).max(18000).default(3000),
+    count: z.coerce.number().int().min(1).max(100).default(1),
+    block: z.coerce.number().int().min(0).max(3600000).default(300000),
+    pending: z.coerce.number().min(0).default(-1),
 })
 
 
@@ -45,11 +48,9 @@ app.get("/sse/:stream/:group/:consumer", async (ctx) => {
         return ctx.text("Bad Request", 400)
     }
 
-    const {times, sleep} = result.data;
+    const {times, sleep, block, count, pending} = result.data;
 
     const {stream, group, consumer} = ctx.req.param();
-
-    const pending = true;
 
     const lock = `${stream}:${group}:${consumer}`;
 
@@ -101,31 +102,33 @@ app.get("/sse/:stream/:group/:consumer", async (ctx) => {
                     break
                 }
 
-                const result = await redis.xreadgroup("GROUP", group, consumer, "COUNT", 1, "BLOCK", 300000, "STREAMS", stream, pending ? "0" : ">")
+                const messages = await redis.xreadgroup("GROUP", group, consumer, "COUNT", count, "BLOCK", block, "STREAMS", stream, pending === -1 ? ">" : `${pending}`)
 
-                if (!result || result.length === 0) {
+                if (!messages || messages.length === 0) {
                     continue;
                 }
 
-                const [_, [[id, data]]]: any = result[0];
+                for (let index in messages) {
+                    const [_, [[id, data]]]: any = messages[index];
 
-                const message = {
-                    id: id,
-                    event: 'read',
-                    data: JSON.stringify({write_sse_time: Date.now(), ...arr2map(data)}),
-                    retry: 5000
-                }
-                console.log(message)
+                    const message = {
+                        id: id,
+                        event: 'read',
+                        data: JSON.stringify({write_sse_time: Date.now(), ...arr2map(data)}),
+                        retry: 5000
+                    }
 
-                await streaming.writeSSE(message)
+                    console.log(message)
 
-                temp++
+                    await streaming.writeSSE(message)
 
-                if (!times || temp < times) {
-                    await streaming.sleep(sleep)
+                    temp++
+
+                    if (!times || temp < times) {
+                        await streaming.sleep(sleep)
+                    }
                 }
             }
-
             await destroy(streaming)
         } catch (e) {
             await destroy(streaming);
@@ -168,6 +171,6 @@ app.post("/debug", async (ctx) => {
 
 export default {
     fetch: app.fetch,
-    port: parseInt(process.env.SERVER_PORT || '8080'),
+    port: 8081,
     idleTimeout: 0
 };
