@@ -171,6 +171,6 @@ app.post("/debug", async (ctx) => {
 
 export default {
     fetch: app.fetch,
-    port: 8081,
+    port: parseInt(process.env.SERVER_PORT || '8080'),
     idleTimeout: 0
 };
